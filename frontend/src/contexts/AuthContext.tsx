@@ -17,22 +17,21 @@ interface AuthContextType {
   login: (email: string, password: string) => Promise<void>;
   register: (name: string, email: string, password: string, phone?: string) => Promise<void>;
   logout: () => void;
-  updateProfile: (data: { name?: string; phone?: string }) => void;
+  updateProfile: (data: { name?: string; phone?: string }) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
-  const [user, setUser] = useState<User | null>(null);
-  const [token, setToken] = useState<string | null>(null);
+  const [user, setUser] = useState<User | null>(() => JSON.parse(localStorage.getItem('user') || 'null'));
+  const [token, setToken] = useState<string | null>(() => localStorage.getItem('token'));
 
   useEffect(() => {
-    const savedToken = localStorage.getItem('token');
-    const savedUser = localStorage.getItem('user');
-    if (savedToken && savedUser) {
-      setToken(savedToken);
-      setUser(JSON.parse(savedUser));
-    }
+    if (!localStorage.getItem('token')) return;
+    authService.getProfile().then((profile) => {
+      localStorage.setItem('user', JSON.stringify(profile));
+      setUser(profile);
+    }).catch(console.error);
   }, []);
 
   const login = async (email: string, password: string) => {
@@ -64,12 +63,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     setUser(null);
   };
 
-  const updateProfile = (data: { name?: string; phone?: string }) => {
-    if (user) {
-      const updated = { ...user, ...data };
-      setUser(updated);
-      localStorage.setItem('user', JSON.stringify(updated));
-    }
+  const updateProfile = async (data: { name?: string; phone?: string }) => {
+    const profile = await authService.updateProfile(data);
+    localStorage.setItem('user', JSON.stringify(profile));
+    setUser(profile);
   };
 
   return (

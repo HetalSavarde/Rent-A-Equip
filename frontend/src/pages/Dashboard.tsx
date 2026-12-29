@@ -36,6 +36,11 @@ const Dashboard = () => {
   const [damageListing, setDamageListing] = useState('');
 
   useEffect(() => {
+    setProfileName(user?.name || '');
+    setProfilePhone(user?.phone || '');
+  }, [user]);
+
+  useEffect(() => {
     if (!isAuthenticated) return;
 
     const fetchDashboardData = async () => {
@@ -85,9 +90,25 @@ const Dashboard = () => {
 
   const unpaidFinesCount = fines.filter(f => f.status === 'unpaid').length;
 
-  const handleProfileSave = () => {
-    updateProfile({ name: profileName, phone: profilePhone });
-    toast({ title: 'Profile updated!' });
+  const runAndRefresh = async (action: () => Promise<unknown>, message: string) => {
+    try {
+      await action();
+      const res = await listerRequestService.getMyListingRequests();
+      setIncomingRequests(Array.isArray(res) ? res : res.data || []);
+      toast({ title: message });
+    } catch (error) {
+      console.error(error);
+      toast({ title: 'Something went wrong. Refresh and try again.', variant: 'destructive' });
+    }
+  };
+
+  const handleProfileSave = async () => {
+    try {
+      await updateProfile({ name: profileName, phone: profilePhone });
+      toast({ title: 'Profile updated!' });
+    } catch (error: any) {
+      toast({ title: error.response?.data?.detail || 'Could not update profile', variant: 'destructive' });
+    }
   };
 
   if (loading) return <div className="flex justify-center p-20">Loading your dashboard...</div>;
@@ -100,7 +121,7 @@ const Dashboard = () => {
         <p className="text-muted-foreground mb-8">Welcome back, {user?.name}</p>
 
         <Tabs defaultValue="borrower" className="space-y-6">
-          <TabsList className="bg-muted p-1 rounded-lg">
+          <TabsList className="bg-muted p-1 rounded-lg h-auto flex-wrap justify-start">
             <TabsTrigger value="borrower">As Borrower</TabsTrigger>
             <TabsTrigger value="lister">As Lister</TabsTrigger>
             <TabsTrigger value="fines">
@@ -256,7 +277,7 @@ const Dashboard = () => {
               ) : (
                 <div className="space-y-3">
                   {incomingRequests.map((req) => (
-                <div key={req.id} className="bg-card border rounded-lg p-5 flex justify-between items-center">
+                <div key={req.id} className="bg-card border rounded-lg p-5 flex flex-wrap gap-3 justify-between items-center">
                 <div className="space-y-1">
                    <p className="text-sm font-semibold">{req.listing_name}</p>
                    <p className="text-sm font-semibold">from {req.borrower_name || 'Unknown'}</p>
@@ -266,7 +287,7 @@ const Dashboard = () => {
                       {req.borrower_phone && <span>📞 {req.borrower_phone}</span>}
                    </div>
                  </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <StatusBadge status={req.status} />
             {req.status === 'pending' && (
               <>
@@ -300,59 +321,32 @@ const Dashboard = () => {
                 </Button>
               </>
             )}
-            {req.status === 'active' && (
+            {(req.status === 'active' || req.status === 'overdue') && (
               <Button size="sm" variant="outline"
-                onClick={async () => {
-                  try {
-                    await listerRequestService.markReturned(req.id);
-                    setIncomingRequests(prev =>
-                      prev.map(r => r.id === req.id ? { ...r, status: 'returned' } : r)
-                    );
-                    toast({ title: 'Marked as returned!' });
-                  } catch {
-                    toast({ title: 'Failed to mark returned', variant: 'destructive' });
-                  }
-                }}>
+                onClick={() => runAndRefresh(() => listerRequestService.markReturned(req.id), 'Marked as returned')}>
                 Returned
               </Button>
             )}
-            {req.status === 'overdue' && (
-  <>
-    {req.fine && req.fine.status === 'unpaid' && (
-      <Button size="sm" className="bg-orange-500 hover:bg-orange-600 text-white"
-        onClick={async () => {
-          try {
-            await fineService.payFine(req.fine.id);
-            await listerRequestService.markReturned(req.id);
-            toast({ title: 'Fine paid and marked as returned!' });
-            const requestsRes = await listerRequestService.getMyListingRequests();
-            setIncomingRequests(Array.isArray(requestsRes) ? requestsRes : requestsRes.data || []);
-          } catch (error) {
-            console.error(error);
-            toast({ title: 'Failed', variant: 'destructive' });
-          }
-        }}>
-        Mark as Paid
-      </Button>
-    )}
-    {req.fine && req.fine.status === 'paid' && (
-      <Button size="sm" variant="outline"
-        onClick={async () => {
-          try {
-            await listerRequestService.markReturned(req.id);
-            toast({ title: 'Marked as returned!' });
-            const requestsRes = await listerRequestService.getMyListingRequests();
-            setIncomingRequests(Array.isArray(requestsRes) ? requestsRes : requestsRes.data || []);
-          } catch (error) {
-            console.error(error);
-            toast({ title: 'Failed', variant: 'destructive' });
-          }
-        }}>
-        Mark Returned
-      </Button>
-    )}
-  </>
-)}
+            {req.status === 'returned' && (
+              <>
+                {req.rent_paid ? (
+                  <span className="text-xs text-success">Rent ₹{req.rent_amount} paid</span>
+                ) : (
+                  <Button size="sm"
+                    onClick={() => runAndRefresh(() => listerRequestService.payRent(req.id), 'Rent marked as paid')}>
+                    Mark rent ₹{req.rent_amount} paid
+                  </Button>
+                )}
+                {req.fine && (req.fine.status === 'paid' ? (
+                  <span className="text-xs text-success">Fine ₹{req.fine.amount} paid</span>
+                ) : (
+                  <Button size="sm" className="bg-orange-500 hover:bg-orange-600 text-white"
+                    onClick={() => runAndRefresh(() => fineService.payFine(req.fine.id), 'Fine marked as paid')}>
+                    Mark fine ₹{req.fine.amount} paid
+                  </Button>
+                ))}
+              </>
+            )}
           </div>
         </div>
       ))}

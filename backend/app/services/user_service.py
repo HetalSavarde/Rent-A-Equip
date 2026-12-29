@@ -1,5 +1,5 @@
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
+from sqlalchemy import select, func, update
 from fastapi import HTTPException, status
 from app.models.user import User
 from app.models.listing import Listing
@@ -27,7 +27,12 @@ async def update_user(
     if data.name is not None:
         user.name = data.name.strip()
     if data.phone is not None:
-        user.phone = data.phone.strip()
+        phone = data.phone.strip()
+        if sum(c.isdigit() for c in phone) < 10:
+            raise HTTPException(status_code=400, detail="Enter a valid phone number")
+        user.phone = phone
+        # keep existing listings matching the profile
+        await db.execute(update(Listing).where(Listing.lister_id == user.id).values(phone=phone))
 
     db.add(user)
     await db.flush()

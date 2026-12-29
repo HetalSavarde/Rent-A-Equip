@@ -44,6 +44,8 @@ class RentalBorrowingOut(BaseModel):
     id: str
     listing_name: Optional[str] = None
     lister_name: Optional[str] = None
+    rent_amount: float
+    rent_paid: bool
     quantity: int
     start_date: date
     due_date: date
@@ -78,6 +80,8 @@ class RentalListingRequestOut(BaseModel):
     borrower_name: Optional[str] = None
     borrower_id: str
     borrower_phone: Optional[str] = None
+    rent_amount: float
+    rent_paid: bool
     quantity: int
     start_date: date
     due_date: date

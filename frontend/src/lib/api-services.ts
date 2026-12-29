@@ -155,6 +155,11 @@ export const listerRequestService = {
     return response.data;
   },
 
+  async payRent(rentalId: string) {
+    const response = await api.patch(`/rentals/${rentalId}/pay-rent`);
+    return response.data;
+  },
+
   async markReturned(rentalId: string) {
     const response = await api.patch(`/rentals/${rentalId}/return`);
     return response.data;

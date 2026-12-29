@@ -5,11 +5,12 @@ import api from '../lib/api'
 
 interface Fine {
   id: number
+  listing_name?: string
   borrower: { full_name: string; email: string }
   listing: { title: string }
   amount: number
   days_overdue: number
-  is_paid: boolean
+  status: 'unpaid' | 'paid'
   created_at: string
 }
 
@@ -25,12 +26,12 @@ export default function FinesPage() {
   })
 
   const totalUnpaid = fines
-    .filter((f) => !f.is_paid)
+    .filter((f) => !(f.status === "paid"))
     .reduce((sum, f) => sum + f.amount, 0)
   const totalPaid = fines
-    .filter((f) => f.is_paid)
+    .filter((f) => (f.status === "paid"))
     .reduce((sum, f) => sum + f.amount, 0)
-  const unpaidCount = fines.filter((f) => !f.is_paid).length
+  const unpaidCount = fines.filter((f) => !(f.status === "paid")).length
 
   const filtered = fines.filter((f) => {
     const q = search.toLowerCase()
@@ -39,8 +40,8 @@ export default function FinesPage() {
       f.listing?.title?.toLowerCase().includes(q)
     const matchFilter =
       filter === 'all' ||
-      (filter === 'unpaid' && !f.is_paid) ||
-      (filter === 'paid' && f.is_paid)
+      (filter === 'unpaid' && !(f.status === "paid")) ||
+      (filter === 'paid' && (f.status === "paid"))
     return matchSearch && matchFilter
   })
 
@@ -148,14 +149,14 @@ export default function FinesPage() {
                       <div className="font-medium text-sm">{fine.borrower?.full_name || '—'}</div>
                       <div className="text-xs text-muted-foreground">{fine.borrower?.email}</div>
                     </td>
-                    <td className="text-sm">{fine.listing?.title || '—'}</td>
+                    <td className="text-sm">{fine.listing_name || '—'}</td>
                     <td className="font-mono font-medium text-sm">{fmt(fine.amount)}</td>
                     <td>
                       <span className="badge badge-red">{fine.days_overdue}d</span>
                     </td>
                     <td>
-                      <span className={`badge ${fine.is_paid ? 'badge-green' : 'badge-red'}`}>
-                        {fine.is_paid ? 'Paid' : 'Unpaid'}
+                      <span className={`badge ${fine.status === 'paid' ? 'badge-green' : 'badge-red'}`}>
+                        {fine.status === 'paid' ? 'Paid' : 'Unpaid'}
                       </span>
                     </td>
                     <td className="text-xs text-muted-foreground">

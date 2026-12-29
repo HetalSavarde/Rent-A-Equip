@@ -6,13 +6,15 @@
   import { Label } from '@/components/ui/label';
   import { Textarea } from '@/components/ui/textarea';
   import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-  import { useToast } from '@/hooks/use-toast';
+  import { useAuth } from '@/contexts/AuthContext';
+import { useToast } from '@/hooks/use-toast';
   import { listingService } from '@/lib/api-services';
 
   const categories = ['cricket', 'football', 'badminton', 'cycling', 'swimming', 'tennis', 'yoga', 'boxing'];
 
   const EditListing = () => {
     const { id } = useParams();
+    const { user } = useAuth();
     const navigate = useNavigate();
     const { toast } = useToast();
     const [loading, setLoading] = useState(false);
@@ -77,13 +79,13 @@ const handleSubmit = async (e: React.FormEvent) => {
       available_qty: Number(form.available_qty),
       daily_rate: Number(form.daily_rate),
       location: form.location,
-      phone: form.phone,
+      phone: user?.phone || '',
       image_url: form.image_url || undefined,
     });
     toast({ title: 'Listing updated successfully!' });
     navigate('/dashboard');
   } catch (error) {
-    toast({ title: 'Failed to update listing', variant: 'destructive' });
+    toast({ title: (error as any).response?.data?.detail || 'Failed to update listing', variant: 'destructive' });
     console.error(error);
     } finally {
     setLoading(false);
@@ -131,7 +133,8 @@ const handleSubmit = async (e: React.FormEvent) => {
             </div>
             <div>
               <Label>Phone Number *</Label>
-              <Input required value={form.phone} onChange={(e) => update('phone', e.target.value)} />
+              <Input readOnly value={user?.phone || ''} placeholder="Add your phone in Dashboard → My Profile" />
+<p className="text-xs text-muted-foreground mt-1">Taken from your profile. Change it under Dashboard → My Profile.</p>
             </div>
             <div>
               <Label>Image URL (optional)</Label>
