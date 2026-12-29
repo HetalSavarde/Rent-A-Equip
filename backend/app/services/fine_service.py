@@ -1,5 +1,6 @@
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from datetime import date, datetime, timedelta, timezone
+from sqlalchemy import select, or_
 from sqlalchemy.orm import selectinload
 from fastapi import HTTPException, status
 from app.models.fine import Fine
@@ -10,6 +11,7 @@ async def get_my_fines(
     db: AsyncSession,
     borrower_id: str
 ) -> list:
+    await calculate_overdue_fines(db, borrower_id)
     result = await db.execute(
         select(Fine)
         .options(
@@ -75,6 +77,12 @@ async def pay_fine(
             detail="This fine has already been paid",
         )
 
+    if rental.status != "returned":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Mark the equipment as returned first",
+        )
+
     fine.status = "paid"
     db.add(fine)
     await db.flush()
@@ -85,6 +93,7 @@ async def get_lister_fines(
     db: AsyncSession,
     lister_id: str
 ) -> list:
+    await calculate_overdue_fines(db, lister_id)
     result = await db.execute(
         select(Fine)
         .options(
@@ -101,63 +110,58 @@ async def get_all_fines(db: AsyncSession) -> list:
     result = await db.execute(
         select(Fine)
         .options(
-            selectinload(Fine.rental),
+            selectinload(Fine.rental).selectinload(Rental.listing),
             selectinload(Fine.borrower),
         )
     )
     return result.scalars().all()
 
 
-async def calculate_overdue_fines(db: AsyncSession) -> int:
-    from datetime import date
-    from app.models.listing import Listing
+IST = timezone(timedelta(hours=5, minutes=30))
 
-    result = await db.execute(
+
+def today_ist() -> date:
+    return datetime.now(IST).date()
+
+
+async def sync_fine(db: AsyncSession, rental: Rental, daily_rate, today: date) -> Fine | None:
+    """Keep one unpaid fine per late rental, with an up to date amount."""
+    days = (today - rental.due_date).days
+    if days <= 0:
+        return None
+
+    result = await db.execute(select(Fine).where(Fine.rental_id == rental.id))
+    fine = result.scalars().first()
+    if fine and fine.status == "paid":
+        return fine
+    if not fine:
+        fine = Fine(borrower_id=rental.borrower_id, status="unpaid")
+        rental.fine = fine
+
+    fine.days_overdue = days
+    fine.amount = days * float(daily_rate) * rental.quantity
+    db.add(fine)
+    return fine
+
+
+async def calculate_overdue_fines(db: AsyncSession, user_id: str | None = None) -> int:
+    """Run on dashboard load, so no background worker is needed."""
+    today = today_ist()
+    query = (
         select(Rental)
-        .options(
-            selectinload(Rental.listing),
-            selectinload(Rental.borrower),
-            selectinload(Rental.lister),
-            selectinload(Rental.fine),
-        )
-        .where(
-            Rental.status == "active",
-            Rental.due_date < date.today()
-        )
+        .options(selectinload(Rental.listing), selectinload(Rental.fine))
+        .where(Rental.status.in_(["active", "overdue"]), Rental.due_date < today)
+        .with_for_update()  # stops parallel requests creating two fines
     )
-    overdue_rentals = result.scalars().all()
+    if user_id:
+        query = query.where(or_(Rental.borrower_id == user_id, Rental.lister_id == user_id))
 
-    fines_created = 0
-
-    for rental in overdue_rentals:
-        existing_fine = await db.execute(
-            select(Fine).where(Fine.rental_id == rental.id)
-        )
-        if existing_fine.scalar_one_or_none():
-            continue
-
-        listing_result = await db.execute(
-            select(Listing).where(Listing.id == rental.listing_id)
-        )
-        listing = listing_result.scalar_one_or_none()
-        if not listing:
-            continue
-
-        days_overdue = (date.today() - rental.due_date).days
-        amount = days_overdue * float(listing.daily_rate) * rental.quantity
-
-        fine = Fine(
-            rental_id=rental.id,
-            borrower_id=rental.borrower_id,
-            amount=amount,
-            days_overdue=days_overdue,
-            status="unpaid",
-        )
-
+    created = 0
+    for rental in (await db.execute(query)).scalars().all():
+        had_fine = rental.fine is not None
+        await sync_fine(db, rental, rental.listing.daily_rate, today)
         rental.status = "overdue"
-        db.add(fine)
-        db.add(rental)
-        fines_created += 1
+        created += not had_fine
 
     await db.flush()
-    return fines_created
+    return created

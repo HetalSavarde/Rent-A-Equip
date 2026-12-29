@@ -7,6 +7,7 @@ from app.models.rental import Rental
 from app.models.listing import Listing
 from app.models.fine import Fine
 from app.schemas.rental import RentalRequest
+from app.services.fine_service import calculate_overdue_fines, sync_fine, today_ist
 
 
 async def create_rental_request(
@@ -57,6 +58,7 @@ async def create_rental_request(
         start_date=data.start_date,
         due_date=data.due_date,
         status="pending",
+        rent_amount=(data.due_date - data.start_date).days * float(listing.daily_rate) * data.quantity,
     )
 
     db.add(rental)
@@ -189,6 +191,7 @@ async def return_rental(
     rental_id: str,
     lister_id: str        
 ) -> dict:
+    await db.execute(select(Rental.id).where(Rental.id == rental_id).with_for_update())
     rental = await get_rental_by_id(db, rental_id)
 
     # Lister marks return — not borrower
@@ -204,7 +207,7 @@ async def return_rental(
             detail="Only active or overdue rentals can be returned",
         )
 
-    today = date.today()
+    today = today_ist()
     rental.returned_date = today
     rental.status = "returned"
 
@@ -214,23 +217,7 @@ async def return_rental(
     listing = listing_result.scalar_one_or_none()
     listing.available_qty += rental.quantity
 
-    fine_created = False
-    fine_amount = None
-
-    if today > rental.due_date:
-        days_overdue = (today - rental.due_date).days
-        amount = days_overdue * float(listing.daily_rate) * rental.quantity
-
-        fine = Fine(
-            rental_id=rental.id,
-            borrower_id=rental.borrower_id,
-            amount=amount,
-            days_overdue=days_overdue,
-            status="unpaid",
-        )
-        db.add(fine)
-        fine_created = True
-        fine_amount = amount
+    fine = await sync_fine(db, rental, listing.daily_rate, today)
 
     db.add(rental)
     db.add(listing)
@@ -241,8 +228,8 @@ async def return_rental(
         "id": rental.id,
         "status": rental.status,
         "returned_date": rental.returned_date,
-        "fine_created": fine_created,
-        "fine_amount": fine_amount,
+        "fine_created": fine is not None,
+        "fine_amount": float(fine.amount) if fine else None,
     }
 
 
@@ -251,6 +238,7 @@ async def get_borrower_rentals(
     borrower_id: str,
     status_filter: str | None = None
 ) -> list:
+    await calculate_overdue_fines(db, borrower_id)
     query = (
         select(Rental)
         .options(
@@ -272,6 +260,7 @@ async def get_lister_rentals(
     lister_id: str,
     status_filter: str | None = None
 ) -> list:
+    await calculate_overdue_fines(db, lister_id)
     query = (
         select(Rental)
         .options(
@@ -286,3 +275,21 @@ async def get_lister_rentals(
         query = query.where(Rental.status == status_filter)
     result = await db.execute(query)
     return result.scalars().all()
+
+async def pay_rent(db: AsyncSession, rental_id: str, lister_id: str) -> Rental:
+    rental = await get_rental_by_id(db, rental_id)
+
+    if rental.lister_id != lister_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the lister can mark rent as paid",
+        )
+    if rental.status != "returned" or rental.rent_paid:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Rent can be marked paid once, after the return",
+        )
+
+    rental.rent_paid = True
+    await db.flush()
+    return rental

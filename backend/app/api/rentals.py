@@ -15,7 +15,7 @@ from app.schemas.rental import (
 from app.services.rental_service import (
     create_rental_request, accept_rental, reject_rental,
     cancel_rental, return_rental, get_borrower_rentals,
-    get_lister_rentals, get_rental_by_id
+    get_lister_rentals, get_rental_by_id, pay_rent
 )
 
 router = APIRouter()
@@ -108,3 +108,11 @@ async def return_rental_request(
     db: AsyncSession = Depends(get_db)
 ):
     return await return_rental(db, rental_id, current_user.id)
+
+@router.patch("/{rental_id}/pay-rent", response_model=RentalOut)
+async def pay_rental_rent(
+    rental_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    return await pay_rent(db, rental_id, current_user.id)

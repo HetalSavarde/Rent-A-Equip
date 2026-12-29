@@ -3,9 +3,21 @@ from sqlalchemy import select, func, and_
 from sqlalchemy.orm import selectinload
 from fastapi import HTTPException, status
 from app.models.listing import Listing
+from app.models.user import User
 from app.models.rental import Rental
 from app.models.review import Review
 from app.schemas.listing import ListingCreate, ListingUpdate
+
+
+async def profile_phone(db: AsyncSession, user_id: str, phone: str) -> str:
+    """A listing's phone must be the lister's profile phone."""
+    user = await db.get(User, user_id)
+    if not user.phone:
+        raise HTTPException(status_code=400, detail="Add a phone number to your profile first")
+    digits = lambda p: "".join(c for c in p if c.isdigit())[-10:]
+    if digits(phone) != digits(user.phone):
+        raise HTTPException(status_code=400, detail="Listing phone must match your profile phone")
+    return user.phone
 
 
 async def create_listing(
@@ -21,7 +33,7 @@ async def create_listing(
         available_qty=data.available_qty,
         daily_rate=data.daily_rate,
         location=data.location.strip(),
-        phone=data.phone, 
+        phone=await profile_phone(db, lister_id, data.phone),
         image_url=data.image_url,
         status="active",
         is_paused=False,
@@ -130,7 +142,7 @@ async def update_listing(
     active_rentals = await db.execute(
         select(Rental).where(
             Rental.listing_id == listing_id,
-            Rental.status.in_(["pending", "active"])
+            Rental.status.in_(["pending", "active", "overdue"])
         )
     )
     if active_rentals.scalar_one_or_none():
@@ -152,7 +164,7 @@ async def update_listing(
     if data.location is not None:
         listing.location = data.location.strip()
     if data.phone is not None:
-        listing.phone = data.phone    
+        listing.phone = await profile_phone(db, listing.lister_id, data.phone)
     if data.image_url is not None:
         listing.image_url = data.image_url
 
@@ -197,7 +209,7 @@ async def delete_listing(
     active_result = await db.execute(
         select(Rental).where(
             Rental.listing_id == listing_id,
-            Rental.status.in_(["pending", "active"])
+            Rental.status.in_(["pending", "active", "overdue"])
         )
     )
     if active_result.scalar_one_or_none():
