@@ -1,281 +1,117 @@
-# Rent-A-Equip 
+# Rent-A-Equip
 
-> A full-stack sports equipment rental marketplace — list your gear, rent from others, all in one account.
+A full-stack sports equipment rental marketplace. List your gear and rent from others with one account.
 
-[![Live Demo](https://img.shields.io/badge/Live_Demo-Coming_Soon-6c47ff?style=flat-square)]()
-[![Backend](https://img.shields.io/badge/Backend-FastAPI-009688?style=flat-square&logo=fastapi)]()
-[![Frontend](https://img.shields.io/badge/Frontend-React_+_Vite-61dafb?style=flat-square&logo=react)]()
-[![Containerised](https://img.shields.io/badge/Docker-Compose-2496ed?style=flat-square&logo=docker)]()
+**Live demo:** https://rent-a-equip-frontend.onrender.com/
 
----
+## Features
 
-<!-- Once you have a demo video, replace YOUR_VIDEO_ID and uncomment the two lines below -->
-<!-- [![Watch the demo](https://img.youtube.com/vi/YOUR_VIDEO_ID/maxresdefault.jpg)](https://youtu.be/YOUR_VIDEO_ID) -->
-<!-- > *60-second walkthrough — list gear → request → accept → return → fine generated* -->
+- **List and rent:** post equipment with a daily rate and pickup location, browse and filter, send booking requests
+- **Booking flow:** the lister accepts or rejects, then marks the gear returned
+- **Fines:** late returns are charged `days overdue × daily rate × quantity`
+- **Payment tracking:** money changes hands offline, and the lister marks rent and fines as paid
+- **Reviews and damage reports** after a return
+- **Admin app:** a separate dashboard for users, listings, rentals, fines and damage reports
 
----
+## Tech stack
 
-## What It Does
-
-Rent-A-Equip works like Airbnb for sports gear. Any user can **list** their own equipment and **rent** from others — no separate roles, one account, two modes.
-
-- **List gear** — post equipment with photos, daily rate, and pickup location
-- **Browse & rent** — filter by sport or area, send a booking request
-- **2-step booking flow** — lister accepts or rejects before anything changes hands
-- **Automated fines** — late returns trigger fine calculation automatically (`days overdue × daily rate × quantity`)
-- **Two-sided reviews** — borrowers review listings, listers review borrowers
-- **Damage reports** — listers can file reports after equipment is returned
-
----
-
-## Architecture
-
-The system is fully containerised via Docker Compose. The FastAPI backend handles all business logic and exposes a REST API consumed by the React frontend. Redis doubles as a job broker for Celery and a cache layer. All background jobs (fine calculation) run on a dedicated Celery worker — keeping the API non-blocking.
-
-```
-┌──────────────────────────────────────────────────────────┐
-│                     Docker Compose                       │
-│                                                          │
-│   ┌─────────────┐      ┌──────────────┐                  │
-│   │   FastAPI   │─────▶│ PostgreSQL16 │                  │
-│   │  (Uvicorn)  │      └──────────────┘                  │
-│   └──────┬──────┘                                        │
-│          │                                               │
-│          ▼                                               │
-│   ┌─────────────┐      ┌──────────────┐                  │
-│   │   Redis 7   │◀────▶│    Celery    │                  │
-│   │ broker+cache│      │    Worker    │                  │
-│   └─────────────┘      └──────────────┘                  │
-│                                                          │
-└──────────────────────────────────────────────────────────┘
-         ▲
-         │  REST + JWT
-         │
-┌────────────────┐
-│  React + Vite  │
-│  (TanStack Q)  │
-└────────────────┘
-```
-
-**Why Celery + Redis instead of cron?** Fine calculation runs nightly as an async background task. Using Celery keeps the API fully non-blocking and makes the job queue observable, retriable, and easy to extend with future tasks (notifications, expiry reminders) without touching the API layer.
-
----
-
-## Tech Stack
-
-### Backend
-
-| Layer | Technology |
+| Part | Built with |
 |---|---|
-| Language | Python 3.12 |
-| Framework | FastAPI |
-| Server | Uvicorn (inside Docker) |
-| ORM | SQLAlchemy 2 (async) |
-| Database | PostgreSQL 16 |
-| Migrations | Alembic |
-| Validation | Pydantic v2 |
-| Auth | JWT via `python-jose` + `bcrypt` via `passlib` |
-| Background Jobs | Celery + Redis |
-| Containerisation | Docker + Docker Compose |
+| Backend | Python 3.12, FastAPI, SQLAlchemy 2 (async), Alembic, Pydantic, JWT |
+| Database | PostgreSQL |
+| Background jobs | Celery, Redis |
+| Frontend and admin | React, TypeScript, Vite, Tailwind CSS |
+| Local setup | Docker Compose |
+| Hosting | Render (apps), Neon (database) |
 
-### Frontend
+## Background jobs and deployment
 
-| Layer | Technology |
-|---|---|
-| Language | TypeScript |
-| Framework | React (Vite) |
-| Styling | Tailwind CSS + shadcn/ui + Radix UI |
-| Routing | React Router |
-| Data Fetching | TanStack React Query + Axios |
+The project includes a **Celery worker with a Redis broker**, scheduled to check for overdue rentals every night at midnight IST. Docker Compose runs it locally.
 
----
-
-## Project Structure
+**The live deployment does not run Celery or Redis**, because I didn't have suitable free hosting for them. To work without a worker, the API also updates overdue rentals and fines when a user loads their rentals or fines.
 
 ```
-Rent-A-Equip/
-├── backend/
-│   ├── app/
-│   │   ├── api/           # Route handlers (auth, listings, rentals, fines, reviews, admin…)
-│   │   ├── models/        # SQLAlchemy ORM tables
-│   │   ├── schemas/       # Pydantic request/response shapes
-│   │   ├── services/      # All business logic — kept strictly out of route handlers
-│   │   ├── tasks/         # Celery background jobs
-│   │   └── core/
-│   │       ├── config.py  # .env settings via Pydantic BaseSettings
-│   │       ├── database.py# Async DB connection pool
-│   │       ├── security.py# JWT creation/verification + password hashing
-│   │       └── deps.py    # FastAPI dependency injection helpers
-│   ├── alembic/           # Migration history
-│   ├── celery_worker.py
-│   ├── docker-compose.yml
-│   ├── Dockerfile
-│   └── requirements.txt
-│
-└── frontend/
-    └── src/
-        ├── pages/
-        ├── components/
-        ├── contexts/
-        ├── hooks/
-        └── lib/
-            ├── api.ts
-            └── api-services.ts
+React app ─┐
+           ├─▶ FastAPI ─▶ PostgreSQL
+Admin app ─┘                  ▲
+                              │
+           Redis ─▶ Celery worker   (local only)
 ```
 
----
-
-## Rental Flow
-
-The entire rental lifecycle is modelled as an explicit state machine enforced at the service layer:
+## Rental flow
 
 ```
-Borrower sends request
-        │
-        ▼
-  status: pending
-        │
-  Lister accepts / rejects
-        │
-        ▼
-  status: active
-        │
-  Lister marks returned
-        │
-        ▼
-  status: returned
-        │
-  If overdue ──▶  Fine auto-created (days overdue × daily rate)
-        │
-        ▼
-  Both sides leave a review
+pending ──▶ active ──▶ returned
+   │           │           ▲
+   │           └▶ overdue ─┘
+   └──▶ rejected / cancelled
 ```
 
----
+## Run it locally
 
-## Key Business Rules
-
-| Rule | Detail |
-|---|---|
-| No self-rental | A user cannot rent their own listing — returns `409 Conflict` |
-| Lister controls return | Only the lister marks equipment as returned |
-| Lister confirms payment | Only the lister marks a fine as paid (confirms cash received offline) |
-| Automatic fine | `days_overdue × daily_rate × quantity` — calculated by Celery on return |
-| Reviews gate | Reviews can only be submitted after status is `returned` |
-| Listing protection | Listings with pending or active rentals cannot be deleted |
-| Instant listing | Listings go live immediately — no approval gate |
-
----
-
-## API Overview
-
-All protected endpoints require `Authorization: Bearer <token>`.
-
-| Module | Coverage |
-|---|---|
-| Auth | Register, login, JWT token, refresh, logout |
-| Listings | Browse catalog, create, edit, pause, delete |
-| Rentals | Request, accept, reject, cancel, return |
-| Fines | Auto-created on late return, lister marks paid |
-| Damage Reports | Lister files after return |
-| Reviews | Borrower reviews listing, lister reviews borrower |
-| Users | Public profiles with rating and listing count |
-| Admin | Stats dashboard, user management, listing moderation |
-
-Full request/response shapes are documented in `API_Contract.docx`. Interactive Swagger UI is available at `/docs` when running locally.
-
----
-
-## Running Locally
-
-### Prerequisites
-
-- Python 3.12+
-- Node.js 18+
-- Docker Desktop (must be running)
-
-### First-time setup
+You need Docker Desktop and Node.js 18+.
 
 ```bash
-# 1. Clone
-git clone <your-repo-url>
+git clone https://github.com/HetalSavarde/Rent-A-Equip.git
 cd Rent-A-Equip
-
-# 2. Environment variables (defaults work for local dev)
-cd backend
 cp .env.example .env
+cp backend/.env.example backend/.env
+```
 
-# 3. Build and start all backend containers
+Add this line to the `.env` in the main folder, so the containers can reach the database and Redis:
+
+```
+DATABASE_URL=postgresql+asyncpg://postgres:postgres@db:5432/rentaequip
+CELERY_BROKER_URL=redis://redis:6379/0
+CELERY_RESULT_BACKEND=redis://redis:6379/1
+```
+
+Start the backend and create the tables:
+
+```bash
 docker compose up -d --build
+docker compose exec api alembic upgrade head
+```
 
-# 4. Run migrations (first time only)
-docker exec -it rentaequip_api bash
-alembic upgrade head
-exit
+To run without the worker, as the live site does, use `docker compose up -d --build api`.
 
-# 5. Start the frontend
+Start the frontend:
+
+```bash
 cd frontend
+cp .env.example .env
 npm install
 npm run dev
+```
+
+For the admin app, do the same inside `admin/`. To create an admin, register an account and run:
+
+```bash
+docker compose exec db psql -U postgres -d rentaequip -c "UPDATE users SET role='admin' WHERE email='you@example.com';"
 ```
 
 | Service | URL |
 |---|---|
 | Frontend | http://localhost:3000 |
-| API | http://127.0.0.1:8000 |
-| Swagger docs | http://127.0.0.1:8000/docs |
+| Admin | http://localhost:5173 |
+| API docs | http://localhost:8000/docs |
 
-### Every time after
+## Project structure
 
-```bash
-docker compose up -d        # start backend
-cd frontend && npm run dev  # start frontend
+```
+backend/
+  app/api/        routes
+  app/services/   business logic
+  app/models/     database tables
+  app/schemas/    request and response shapes
+  app/tasks/      Celery tasks
+  alembic/        migrations
+frontend/         user-facing React app
+admin/            admin React app
+docker-compose.yml
 ```
 
-### After pulling new changes
+## Known limitations
 
-```bash
-git pull
-
-# If new migrations were added
-docker exec -it rentaequip_api bash
-alembic upgrade head
-exit
-
-# If new frontend packages were added
-cd frontend && npm install
-```
-
----
-
-## Environment Variables
-
-| Variable | Description |
-|---|---|
-| `DATABASE_URL` | PostgreSQL async connection string |
-| `REDIS_URL` | Redis connection string |
-| `JWT_SECRET_KEY` | JWT signing secret — change before deploying |
-| `JWT_ACCESS_TOKEN_EXPIRE_MINUTES` | Token expiry in minutes (default: 60) |
-| `CORS_ORIGINS` | Allowed frontend URLs e.g. `["http://localhost:3000"]` |
-| `CELERY_BROKER_URL` | Redis URL for Celery job queue |
-| `SUPPORT_EMAIL` | Email shown to users for dispute resolution |
-| `DEBUG` | `true` for development, `false` for production |
-
-See `.env.example` for the full template.
-
----
-
-## Common Commands
-
-| Command | What it does |
-|---|---|
-| `docker compose up -d --build` | Build images and start all containers |
-| `docker compose up -d` | Start containers (after first build) |
-| `docker compose down` | Stop all containers |
-| `docker compose ps` | Check container status |
-| `docker compose logs api` | View FastAPI logs |
-| `docker exec -it rentaequip_api bash` | Open shell inside API container |
-| `alembic upgrade head` | Apply all pending migrations (run inside container) |
-| `alembic revision --autogenerate -m "msg"` | Generate a new migration |
-
----
+- Some fields in the admin app show blank, and suspended users appear as active
+- Notification tasks are placeholders that only print messages
